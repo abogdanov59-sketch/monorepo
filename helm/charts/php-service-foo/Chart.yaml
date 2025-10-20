@@ -1,0 +1,15 @@
+apiVersion: v2
+name: php-service-foo
+version: 0.1.0
+appVersion: "1.0.0"
+description: Example PHP microservice deployment
+home: https://example.org/php-service-foo
+sources:
+  - https://gitlab.example.org/monorepo/services/php-service-foo
+keywords:
+  - php
+  - microservice
+  - example
+maintainers:
+  - name: Platform Team
+    email: platform@example.org

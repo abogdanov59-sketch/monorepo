@@ -1,0 +1,15 @@
+apiVersion: v2
+name: js-service-bar
+version: 0.1.0
+appVersion: "1.0.0"
+description: Example Vue.js microservice deployment chart
+home: https://example.org/js-service-bar
+sources:
+  - https://gitlab.example.org/monorepo/services/js-service-bar
+keywords:
+  - vue
+  - typescript
+  - microservice
+maintainers:
+  - name: Frontend Platform Team
+    email: frontend@example.org

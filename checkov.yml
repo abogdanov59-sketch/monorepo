@@ -1,0 +1,11 @@
+skip-check: []
+framework: [kubernetes, dockerfile, helm, terraform, ansible]
+quiet: true
+soft-fail: false
+output: [json]
+
+run-all-external-checks: true
+
+include-all-resources: true
+
+checkov_version: "2.4.31"

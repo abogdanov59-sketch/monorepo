@@ -1,0 +1,26 @@
+{
+    "_readme": [
+        "This is a minimal example lock file for documentation purposes."
+    ],
+    "content-hash": "examplehash",
+    "packages": [],
+    "packages-dev": [
+        {
+            "name": "phpunit/phpunit",
+            "version": "10.4.2",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/sebastianbergmann/phpunit.git",
+                "reference": "example"
+            }
+        }
+    ],
+    "minimum-stability": "stable",
+    "stability-flags": [],
+    "prefer-stable": true,
+    "prefer-lowest": false,
+    "platform": {
+        "php": "^8.1"
+    },
+    "platform-dev": []
+}

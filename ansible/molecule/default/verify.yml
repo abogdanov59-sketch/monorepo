@@ -1,0 +1,13 @@
+---
+- name: Verify role idempotence
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Check deployed env file
+      stat:
+        path: /opt/monorepo/app/.env
+      register: env_file
+    - assert:
+        that:
+          - env_file.stat.exists
+          - env_file.stat.mode == '0640'

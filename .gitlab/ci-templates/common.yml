@@ -1,0 +1,175 @@
+# Common reusable templates for all services
+
+.default-job:
+  interruptible: true
+  retry:
+    max: 1
+    when:
+      - runner_system_failure
+      - scheduler_failure
+      - stuck_or_timeout_failure
+  artifacts:
+    expire_in: 1 week
+
+.cache-composer:
+  cache:
+    key: "composer-${CI_COMMIT_REF_SLUG}"
+    paths:
+      - vendor/
+
+.cache-npm:
+  cache:
+    key: "node-${CI_COMMIT_REF_SLUG}"
+    paths:
+      - node_modules/
+
+.lint-dockerfile:
+  extends: .default-job
+  stage: lint
+  image: hadolint/hadolint:2.12.0
+  script:
+    - hadolint "$TARGET_DOCKERFILE"
+
+.semgrep-sast:
+  extends: .default-job
+  stage: sast
+  image: returntocorp/semgrep:1.45.0
+  script:
+    - semgrep --config .semgrep.yml --sarif --output semgrep.sarif
+  artifacts:
+    when: always
+    paths:
+      - semgrep.sarif
+    reports:
+      sast: semgrep.sarif
+
+.gitleaks-scan:
+  extends: .default-job
+  stage: secret_scan
+  image: zricethezav/gitleaks:v8.18.4
+  script:
+    - gitleaks detect --config=.gitleaks.toml --no-banner --redact --report-format json --report-path gitleaks-report.json
+  artifacts:
+    when: always
+    paths:
+      - gitleaks-report.json
+
+.trivy-fs:
+  extends: .default-job
+  stage: sca_dependencies
+  image: aquasec/trivy:0.45.1
+  script:
+    - trivy fs --exit-code 0 --format json --output trivy-fs.json --scanners vuln,misconfig .
+    - trivy fs --exit-code 1 --severity HIGH,CRITICAL --scanners vuln .
+  artifacts:
+    when: always
+    paths:
+      - trivy-fs.json
+
+.trivy-image:
+  extends: .default-job
+  stage: container_scan
+  image: aquasec/trivy:0.45.1
+  script:
+    - trivy image --exit-code 0 --format json --output trivy-image.json "$CI_REGISTRY_IMAGE:$IMAGE_TAG"
+    - trivy image --exit-code 1 --severity HIGH,CRITICAL "$CI_REGISTRY_IMAGE:$IMAGE_TAG"
+  artifacts:
+    when: always
+    paths:
+      - trivy-image.json
+
+.syft-sbom:
+  extends: .default-job
+  stage: sbom
+  image: anchore/syft:v1.7.0
+  script:
+    - syft "$CI_REGISTRY_IMAGE:$IMAGE_TAG" -o cyclonedx-json=sbom-cyclonedx.json
+  artifacts:
+    when: always
+    paths:
+      - sbom-cyclonedx.json
+    reports:
+      sbom:
+        - sbom-cyclonedx.json
+
+.cosign-sign:
+  extends: .default-job
+  stage: sign_and_attest
+  image: gcr.io/projectsigstore/cosign:v2.2.0
+  script:
+    - |
+      if [[ -n "$COSIGN_PRIVATE_KEY" ]]; then
+        echo "$COSIGN_PRIVATE_KEY" > cosign.key
+        cosign sign --key cosign.key "$CI_REGISTRY_IMAGE:$IMAGE_TAG"
+        cosign attest --key cosign.key --predicate sbom-cyclonedx.json --type cyclonedx "$CI_REGISTRY_IMAGE:$IMAGE_TAG"
+        rm -f cosign.key
+      else
+        cosign sign "$CI_REGISTRY_IMAGE:$IMAGE_TAG"
+        cosign attest --predicate sbom-cyclonedx.json --type cyclonedx "$CI_REGISTRY_IMAGE:$IMAGE_TAG"
+      fi
+
+.conftest-policy:
+  extends: .default-job
+  stage: policy_check
+  image: openpolicyagent/conftest:v0.45.0
+  script:
+    - conftest test render/kubernetes.yaml --policy policies/kubernetes
+
+.checkov-scan:
+  extends: .default-job
+  stage: iac_scan
+  image: bridgecrew/checkov:2.4.31
+  script:
+    - checkov -d . --config-file checkov.yml
+  artifacts:
+    when: always
+    paths:
+      - results_bc.json
+    reports:
+      sast: results_bc.json
+
+.zap-baseline:
+  extends: .default-job
+  stage: dast
+  image: owasp/zap2docker-stable
+  script:
+    - zap-baseline.py -t "$TARGET_URL" -r zap-report.html -J zap-report.json -w zap-warnings.md || true
+  artifacts:
+    when: always
+    paths:
+      - zap-report.html
+      - zap-report.json
+      - zap-warnings.md
+
+.selenium-e2e:
+  extends: .default-job
+  stage: e2e_test
+  image: python:3.11-slim
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  before_script:
+    - apt-get update && apt-get install -y chromium-driver chromium-common chromium && rm -rf /var/lib/apt/lists/*
+    - python -m pip install --upgrade pip
+    - pip install -r tests/e2e/selenium/requirements.txt
+  script:
+    - pytest tests/e2e/selenium --base-url "$TARGET_URL" --junitxml=e2e-report.xml --html=e2e-report.html
+  artifacts:
+    when: always
+    paths:
+      - e2e-report.xml
+      - e2e-report.html
+    reports:
+      junit: e2e-report.xml
+
+.security-gate:
+  extends: .default-job
+  stage: security_gate
+  image: python:3.11-slim
+  before_script:
+    - python -m pip install --upgrade pip
+  script:
+    - python .ci/scripts/security_gate.py
+  artifacts:
+    when: always
+    paths:
+      - findings.json

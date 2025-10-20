@@ -1,0 +1,16 @@
+---
+- name: Ensure application directory exists
+  file:
+    path: "/opt/monorepo/app"
+    owner: deploy
+    group: deploy
+    state: directory
+    mode: "0755"
+
+- name: Deploy configuration template
+  template:
+    src: app.env.j2
+    dest: "/opt/monorepo/app/.env"
+    owner: deploy
+    group: deploy
+    mode: "0640"
