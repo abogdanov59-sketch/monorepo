@@ -1,0 +1,17 @@
+title = "Monorepo Gitleaks Configuration"
+
+[allowlist]
+  description = "Allow common false positives"
+  regexes = [
+    "(?i)example_key",
+    "(?i)dummy",
+  ]
+
+[[rules]]
+  id = "generic-api-key"
+  description = "Generic API key format"
+  regex = '''(?i)(api|key|token)[=:][0-9a-zA-Z]{16,}'''
+  tags = ["secrets", "generic"]
+  [rules.allowlist]
+    description = "Ignore gitlab placeholders"
+    regexes = ["GL_TOKEN_PLACEHOLDER"]

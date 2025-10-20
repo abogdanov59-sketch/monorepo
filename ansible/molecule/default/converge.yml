@@ -1,0 +1,9 @@
+---
+- name: Converge
+  hosts: all
+  become: true
+  roles:
+    - role: roles/common
+      vars:
+        app_env: molecule
+        service_url: http://molecule.local

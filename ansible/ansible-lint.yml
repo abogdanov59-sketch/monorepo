@@ -1,0 +1,10 @@
+profile: production
+skip_list:
+  - yaml[truthy]
+parseable: true
+verbosity: 1
+exclude_paths:
+  - molecule/
+mock_modules:
+  - community.docker.docker_container
+mock_roles_dir: ./molecule/default/roles

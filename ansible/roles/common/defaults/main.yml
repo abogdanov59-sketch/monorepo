@@ -1,0 +1,4 @@
+---
+app_env: dev
+app_debug: false
+service_url: http://localhost

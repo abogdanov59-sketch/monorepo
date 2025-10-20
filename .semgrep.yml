@@ -1,0 +1,14 @@
+rules:
+  - id: php-untrusted-deserialize
+    patterns:
+      - pattern: unserialize(...)
+      - pattern-not: unserialize($SAFE_INPUT)
+    message: "Avoid using unserialize on untrusted input."
+    severity: ERROR
+    languages: [php]
+  - id: js-dangerous-innerhtml
+    pattern: |
+      $EL.innerHTML = $VAL
+    message: "Prefer textContent or DOM sanitization to avoid XSS."
+    severity: WARNING
+    languages: [javascript, typescript]

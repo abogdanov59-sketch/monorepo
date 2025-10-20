@@ -1,0 +1,279 @@
+stages:
+  - prepare
+  - lint
+  - unit_test
+  - build
+  - sast
+  - secret_scan
+  - sca_dependencies
+  - container_scan
+  - iac_scan
+  - policy_check
+  - sbom
+  - sign_and_attest
+  - integration_test
+  - e2e_test
+  - dast
+  - package
+  - deploy_dev
+  - deploy_test
+  - deploy_staging
+  - security_gate
+  - deploy_prod
+  - post_deploy_verify
+  - compliance_report
+
+include:
+  - local: ../../.gitlab/ci-templates/common.yml
+
+variables:
+  SERVICE_NAME: "js-service-bar"
+  DOCKER_REGISTRY: "$CI_REGISTRY"
+  CI_REGISTRY_IMAGE: "$CI_REGISTRY/$CI_PROJECT_PATH/$SERVICE_NAME"
+  IMAGE_TAG: "$CI_COMMIT_SHORT_SHA"
+  KUBE_NAMESPACE_DEV: "dev"
+  KUBE_NAMESPACE_TEST: "test"
+  KUBE_NAMESPACE_STAGING: "staging"
+  KUBE_NAMESPACE_PROD: "prod"
+
+default:
+  image: node:20.9.0-alpine3.18
+  before_script:
+    - apk add --no-cache bash git curl
+
+prepare:npm_ci:
+  stage: prepare
+  script:
+    - npm ci
+  cache:
+    key: "node-${CI_COMMIT_REF_SLUG}"
+    paths:
+      - node_modules/
+
+lint:eslint:
+  stage: lint
+  needs:
+    - prepare:npm_ci
+  script:
+    - npm run lint
+    - npm run typecheck
+
+lint:dockerfile:
+  extends: .lint-dockerfile
+  variables:
+    TARGET_DOCKERFILE: Dockerfile
+
+unit:jest:
+  stage: unit_test
+  needs:
+    - prepare:npm_ci
+  script:
+    - npx jest --ci --reporters=default --reporters=jest-junit --coverage --coverageReporters=cobertura --coverageReporters=text-summary
+  artifacts:
+    when: always
+    reports:
+      junit: junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage/cobertura-coverage.xml
+    paths:
+      - junit.xml
+      - coverage/
+
+build:vite:
+  stage: build
+  needs:
+    - prepare:npm_ci
+  script:
+    - npm run build
+    - tar -czf dist.tar.gz dist
+  artifacts:
+    paths:
+      - dist.tar.gz
+
+build:image:
+  stage: build
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5-dind
+  script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+    - docker build --pull --build-arg BUILDKIT_INLINE_CACHE=1 -t "$CI_REGISTRY_IMAGE:$IMAGE_TAG" .
+    - docker push "$CI_REGISTRY_IMAGE:$IMAGE_TAG"
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+sast:semgrep:
+  extends: .semgrep-sast
+
+secret_scan:gitleaks:
+  extends: .gitleaks-scan
+
+sca:trivy_fs:
+  extends: .trivy-fs
+  needs:
+    - build:vite
+
+container_scan:trivy_image:
+  extends: .trivy-image
+  needs:
+    - build:image
+
+sbom:syft:
+  extends: .syft-sbom
+  needs:
+    - build:image
+
+sign:cosign:
+  extends: .cosign-sign
+  needs:
+    - sbom:syft
+
+integration:placeholder:
+  stage: integration_test
+  script:
+    - echo "No integration tests defined yet" > integration.log
+  artifacts:
+    paths:
+      - integration.log
+
+package:helm_chart:
+  stage: package
+  image: alpine/helm:3.13.3
+  script:
+    - helm package ../../helm/charts/js-service-bar --destination dist
+  artifacts:
+    paths:
+      - dist/
+
+iac:helm_render:
+  stage: iac_scan
+  image: alpine/helm:3.13.3
+  script:
+    - helm template $SERVICE_NAME ../../helm/charts/js-service-bar --namespace $KUBE_NAMESPACE_DEV > render.yaml
+  artifacts:
+    paths:
+      - render.yaml
+
+policy:conftest:
+  extends: .conftest-policy
+  needs:
+    - iac:helm_render
+  script:
+    - mkdir -p render
+    - cp render.yaml render/kubernetes.yaml
+    - conftest test render/kubernetes.yaml --policy ../../policies/kubernetes
+
+compliance:summary:
+  stage: compliance_report
+  image: python:3.11-slim
+  script:
+    - python ../../docs/generate_compliance_summary.py
+  artifacts:
+    paths:
+      - compliance-summary.md
+
+security_gate:aggregate:
+  extends: .security-gate
+  needs:
+    - job: sbom:syft
+      artifacts: true
+    - job: sca:trivy_fs
+      artifacts: true
+    - job: container_scan:trivy_image
+      artifacts: true
+  variables:
+    REQUIRED_ARTIFACTS: "sbom-cyclonedx.json,trivy-image.json,trivy-fs.json"
+    FINDINGS_FILE: "findings.json"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "test"'
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+    - if: '$CI_COMMIT_BRANCH == "master"'
+
+.deploy_template:
+  stage: deploy_dev
+  image: alpine/helm:3.13.3
+  script:
+    - helm upgrade --install $SERVICE_NAME ../../helm/charts/js-service-bar \
+        --namespace "$TARGET_NAMESPACE" \
+        --set image.tag=$IMAGE_TAG \
+        --wait | tee deployment-$ENV_NAME.log
+  environment:
+    name: $ENV_NAME
+    kubernetes:
+      namespace: $TARGET_NAMESPACE
+  artifacts:
+    when: always
+    paths:
+      - deployment-$ENV_NAME.log
+
+deploy_dev:
+  extends: .deploy_template
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^feature\//'
+      variables:
+        TARGET_NAMESPACE: "$REVIEW_NAMESPACE_PREFIX-$CI_COMMIT_REF_SLUG"
+        ENV_NAME: "review/$CI_COMMIT_REF_NAME"
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+      variables:
+        TARGET_NAMESPACE: $KUBE_NAMESPACE_DEV
+        ENV_NAME: dev
+
+deploy_test:
+  extends: .deploy_template
+  stage: deploy_test
+  variables:
+    TARGET_NAMESPACE: $KUBE_NAMESPACE_TEST
+    ENV_NAME: test
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "test"'
+  when: manual
+  allow_failure: false
+
+deploy_staging:
+  extends: .deploy_template
+  stage: deploy_staging
+  variables:
+    TARGET_NAMESPACE: $KUBE_NAMESPACE_STAGING
+    ENV_NAME: staging
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+  when: manual
+  allow_failure: false
+
+deploy_prod:
+  extends: .deploy_template
+  stage: deploy_prod
+  variables:
+    TARGET_NAMESPACE: $KUBE_NAMESPACE_PROD
+    ENV_NAME: prod
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+  when: manual
+  allow_failure: false
+
+e2e:selenium:
+  extends: .selenium-e2e
+  variables:
+    TARGET_URL: "https://$SERVICE_NAME-$CI_COMMIT_REF_SLUG.example.local"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "test"'
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+
+dast:zap:
+  extends: .zap-baseline
+  variables:
+    TARGET_URL: "https://$SERVICE_NAME-$CI_COMMIT_REF_SLUG.example.local"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "test"'
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+
+post_deploy_verify:
+  stage: post_deploy_verify
+  image: curlimages/curl:8.4.0
+  script:
+    - curl -f "https://$SERVICE_NAME-$CI_COMMIT_REF_SLUG.example.local/healthz"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+    - if: '$CI_COMMIT_BRANCH == "test"'

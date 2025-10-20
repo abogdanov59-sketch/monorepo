@@ -1,0 +1,9 @@
+---
+- name: Deploy common role
+  hosts: app_hosts
+  become: true
+  roles:
+    - role: roles/common
+      vars:
+        app_env: "{{ lookup('env', 'TARGET_ENV') | default('dev') }}"
+        service_url: "{{ lookup('env', 'SERVICE_URL') | default('http://localhost') }}"
